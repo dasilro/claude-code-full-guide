@@ -615,7 +615,7 @@ function draw() {
   drawHUD();
 
   if (state === 'gameover')
-    drawOverlay('GAME OVER', `PUNTAJE: ${score}   —   ESPACIO PARA REINICIAR`);
+    drawOverlay('GAME OVER', `SCORE: ${score}   —   PRESS SPACE TO RESTART`);
 }
 
 // ── Main loop ────────────────────────────────────────────────────────────
