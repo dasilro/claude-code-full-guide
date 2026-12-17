@@ -144,6 +144,7 @@ class Ship {
     this.tripleShot    = 0;   // seconds left of Triple Shot
     this.shield        = 0;   // seconds left of shield
     this.slow          = 0;   // seconds left of Slow Motion
+    this.hyper         = 0;   // seconds left of Hyper Speed
     this.dead          = false;
   }
 
@@ -154,9 +155,12 @@ class Ship {
     if (this.tripleShot    > 0) this.tripleShot    -= dt;
     if (this.shield        > 0) this.shield        -= dt;
     if (this.slow          > 0) this.slow          -= dt;
+    if (this.hyper         > 0) this.hyper         -= dt;
 
-    const ROT   = 3.5;   // rad/s
-    const THRUST = 260;  // px/s²
+    // Hyper Speed: much higher acceleration (and so top speed) plus faster turning
+    const boost  = this.hyper > 0;
+    const ROT   = boost ? 5 : 3.5;   // rad/s
+    const THRUST = boost ? 700 : 260;  // px/s²
     const DRAG   = 0.987;
 
     if (keys['ArrowLeft'])  this.angle -= ROT * dt;
@@ -264,18 +268,23 @@ class Particle {
   }
 }
 
-// ── Power-ups (Triple Shot, Shield) ─────────────────────────────────────────────────
+// ── Power-ups (Triple Shot, Shield, Slow Motion, Bomb) ─────────────────────────────────────────────────
 const TRIPLE_DURATION = 8;     // effect duration in seconds
 const TRIPLE_SPREAD   = 0.2;   // angle between bullets in radians
 const POWERUP_CHANCE  = 0.15;  // chance per destroyed asteroid
 
 const SHIELD_DURATION = 5;     // shield duration in seconds
 const SLOW_DURATION   = 6;     // slow motion duration in seconds
+const HYPER_DURATION  = 8;     // hyper speed duration in seconds
+const HYPER_CHANCE    = 0.12;  // chance per destroyed asteroid (max once per level)
 const SLOW_FACTOR     = 0.5;   // asteroid speed multiplier while active
+const BOMB_CHANCE     = 0.1;   // chance per destroyed asteroid (exactly one bomb per level)
 const POWERUP_TYPES = {
   triple: { color: '#0ff', label: '3' },
   shield: { color: '#4f4', label: 'S' },
   slow:   { color: '#f8f', label: 'SLW' },
+  bomb:   { color: '#fa0', label: 'B' },
+  hyper:  { color: '#ff0', label: 'H' },
 };
 
 class PowerUp {
@@ -318,7 +327,7 @@ class PowerUp {
 
 // ── Game state ──────────────────────────────────────────────────────────
 let ship, bullets, asteroids, particles, powerUps;
-let tripleSpawned, shieldSpawned, slowSpawned;   // each power-up spawns once per level
+let tripleSpawned, shieldSpawned, slowSpawned, bombSpawned, hyperSpawned;   // each power-up spawns once per level
 let levelHits, levelTotal;          // hits this level / max possible (7 per initial asteroid)
 let score, lives, level;
 let state;      // 'playing' | 'dead' | 'gameover'
@@ -347,6 +356,8 @@ function initGame() {
   tripleSpawned = false;
   shieldSpawned = false;
   slowSpawned = false;
+  bombSpawned = false;
+  hyperSpawned = false;
   score  = 0;
   lives  = 3;
   level  = 1;
@@ -362,6 +373,8 @@ function nextLevel() {
   tripleSpawned = false;
   shieldSpawned = false;
   slowSpawned = false;
+  bombSpawned = false;
+  hyperSpawned = false;
   ship.reset();
   spawnAsteroids(3 + level);
 }
@@ -385,10 +398,40 @@ function maybeSpawnPowerUp(a) {
     slowSpawned = true;
     return;
   }
+  // The bomb is guaranteed once per level: forced at 90% of the level's hits
+  if (!bombSpawned && (levelHits >= levelTotal * 0.9 || Math.random() < BOMB_CHANCE)) {
+    powerUps.push(new PowerUp(a.x, a.y, 'bomb'));
+    bombSpawned = true;
+    return;
+  }
+  if (!hyperSpawned && Math.random() < HYPER_CHANCE) {
+    powerUps.push(new PowerUp(a.x, a.y, 'hyper'));
+    hyperSpawned = true;
+    return;
+  }
   if (!tripleSpawned && Math.random() < POWERUP_CHANCE) {
     powerUps.push(new PowerUp(a.x, a.y, 'triple'));
     tripleSpawned = true;
   }
+}
+
+// Bomb (activates on pickup): destroys every asteroid on screen (no splitting) and awards their points
+function detonateBomb() {
+  for (const a of asteroids) {
+    score += POINTS[a.size];
+    explode(a.x, a.y, a.size * 5);
+  }
+  asteroids = [];
+}
+
+function collectPowerUp(p) {
+  if (p.dead) return;
+  p.dead = true;
+  if (p.type === 'triple') ship.tripleShot = TRIPLE_DURATION;
+  else if (p.type === 'shield') ship.shield = SHIELD_DURATION;
+  else if (p.type === 'slow') ship.slow = SLOW_DURATION;
+  else if (p.type === 'bomb') detonateBomb();
+  else if (p.type === 'hyper') ship.hyper = HYPER_DURATION;
 }
 
 function killShip() {
@@ -438,16 +481,21 @@ function update(dt) {
   bullets   = bullets.filter(b => !b.dead);
   particles = particles.filter(p => !p.dead);
 
-  // Ship vs power-up
+  // Ship vs power-up (touching it collects it)
   for (const p of powerUps) {
-    if (!ship.dead && dist(ship, p) < ship.radius + p.radius) {
-      p.dead = true;
-      if (p.type === 'triple') ship.tripleShot = TRIPLE_DURATION;
-      else if (p.type === 'shield') ship.shield = SHIELD_DURATION;
-      else if (p.type === 'slow') ship.slow = SLOW_DURATION;
+    if (!ship.dead && dist(ship, p) < ship.radius + p.radius) collectPowerUp(p);
+  }
+  // Bullet vs power-up (shooting it also collects it)
+  for (const b of bullets) {
+    for (const p of powerUps) {
+      if (!p.dead && !b.dead && dist(b, p) < p.radius + b.radius) {
+        b.dead = true;
+        collectPowerUp(p);
+      }
     }
   }
-  powerUps = powerUps.filter(p => !p.dead);
+  powerUps  = powerUps.filter(p => !p.dead);
+  bullets   = bullets.filter(b => !b.dead);
 
   // Bullet vs asteroid
   const newAsteroids = [];
@@ -535,6 +583,11 @@ function drawHUD() {
   if (ship.slow > 0) {
     ctx.fillStyle = '#f8f';
     ctx.fillText(`SLOW  ${Math.ceil(ship.slow)}s`, 14, hudY);
+    hudY += 20;
+  }
+  if (ship.hyper > 0) {
+    ctx.fillStyle = '#ff0';
+    ctx.fillText(`HYPER  ${Math.ceil(ship.hyper)}s`, 14, hudY);
   }
 
 }
