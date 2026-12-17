@@ -17,6 +17,16 @@ function pressed(code) {
 
 const GAME_KEYS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space'];
 
+window.addEventListener('keydown', e => {
+  if (GAME_KEYS.includes(e.code)) e.preventDefault();
+  if (!e.repeat) justPressed[e.code] = true;
+  keys[e.code] = true;
+});
+
+window.addEventListener('keyup', e => {
+  keys[e.code] = false;
+});
+
 // Evita teclas "atascadas" al perder el foco
 window.addEventListener('blur', () => {
   for (const k in keys) keys[k] = false;
