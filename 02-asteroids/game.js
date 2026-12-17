@@ -143,6 +143,7 @@ class Ship {
     this.shootCooldown = 0;
     this.tripleShot    = 0;   // seconds left of Triple Shot
     this.shield        = 0;   // seconds left of shield
+    this.slow          = 0;   // seconds left of Slow Motion
     this.dead          = false;
   }
 
@@ -152,6 +153,7 @@ class Ship {
     if (this.shootCooldown > 0) this.shootCooldown -= dt;
     if (this.tripleShot    > 0) this.tripleShot    -= dt;
     if (this.shield        > 0) this.shield        -= dt;
+    if (this.slow          > 0) this.slow          -= dt;
 
     const ROT   = 3.5;   // rad/s
     const THRUST = 260;  // px/s²
@@ -268,9 +270,12 @@ const TRIPLE_SPREAD   = 0.2;   // angle between bullets in radians
 const POWERUP_CHANCE  = 0.15;  // chance per destroyed asteroid
 
 const SHIELD_DURATION = 5;     // shield duration in seconds
+const SLOW_DURATION   = 6;     // slow motion duration in seconds
+const SLOW_FACTOR     = 0.5;   // asteroid speed multiplier while active
 const POWERUP_TYPES = {
   triple: { color: '#0ff', label: '3' },
   shield: { color: '#4f4', label: 'S' },
+  slow:   { color: '#f8f', label: 'SLW' },
 };
 
 class PowerUp {
@@ -303,7 +308,7 @@ class PowerUp {
     ctx.beginPath();
     ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
     ctx.stroke();
-    ctx.font = 'bold 13px monospace';
+    ctx.font = label.length > 2 ? 'bold 9px monospace' : 'bold 13px monospace';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(label, this.x, this.y + 1);
@@ -313,7 +318,7 @@ class PowerUp {
 
 // ── Game state ──────────────────────────────────────────────────────────
 let ship, bullets, asteroids, particles, powerUps;
-let tripleSpawned, shieldSpawned;   // each power-up spawns once per level
+let tripleSpawned, shieldSpawned, slowSpawned;   // each power-up spawns once per level
 let levelHits, levelTotal;          // hits this level / max possible (7 per initial asteroid)
 let score, lives, level;
 let state;      // 'playing' | 'dead' | 'gameover'
@@ -341,6 +346,7 @@ function initGame() {
   powerUps  = [];
   tripleSpawned = false;
   shieldSpawned = false;
+  slowSpawned = false;
   score  = 0;
   lives  = 3;
   level  = 1;
@@ -355,6 +361,7 @@ function nextLevel() {
   powerUps  = [];
   tripleSpawned = false;
   shieldSpawned = false;
+  slowSpawned = false;
   ship.reset();
   spawnAsteroids(3 + level);
 }
@@ -370,6 +377,12 @@ function maybeSpawnPowerUp(a) {
   if (!shieldSpawned && (levelHits >= levelTotal * 0.5 || Math.random() < 0.1)) {
     powerUps.push(new PowerUp(a.x, a.y, 'shield'));
     shieldSpawned = true;
+    return;
+  }
+  // Slow motion is also guaranteed: forced once 75% of the level's hits are reached
+  if (!slowSpawned && (levelHits >= levelTotal * 0.75 || Math.random() < 0.08)) {
+    powerUps.push(new PowerUp(a.x, a.y, 'slow'));
+    slowSpawned = true;
     return;
   }
   if (!tripleSpawned && Math.random() < POWERUP_CHANCE) {
@@ -417,7 +430,8 @@ function update(dt) {
 
   ship.update(dt);
   bullets.forEach(b => b.update(dt));
-  asteroids.forEach(a => a.update(dt));
+  const adt = ship.slow > 0 ? dt * SLOW_FACTOR : dt;   // asteroids slowed, ship unaffected
+  asteroids.forEach(a => a.update(adt));
   particles.forEach(p => p.update(dt));
   powerUps.forEach(p => p.update(dt));
 
@@ -430,6 +444,7 @@ function update(dt) {
       p.dead = true;
       if (p.type === 'triple') ship.tripleShot = TRIPLE_DURATION;
       else if (p.type === 'shield') ship.shield = SHIELD_DURATION;
+      else if (p.type === 'slow') ship.slow = SLOW_DURATION;
     }
   }
   powerUps = powerUps.filter(p => !p.dead);
@@ -460,7 +475,7 @@ function update(dt) {
         ship.shield     = 0;
         ship.invincible = 1;   // keeps the fragments from killing the ship
         hit.dead = true;
-        levelHits++;
+        maybeSpawnPowerUp(hit);
         score += POINTS[hit.size];
         explode(hit.x, hit.y, hit.size * 5);
         asteroids = asteroids.filter(a => !a.dead).concat(hit.split());
@@ -500,7 +515,7 @@ function drawHUD() {
   ctx.fillText(`SCORE  ${score}`, 14, 26);
 
   ctx.textAlign = 'center';
-  ctx.fillText(`NIVEL ${level}`, W / 2, 26);
+  ctx.fillText(`LEVEL ${level}`, W / 2, 26);
 
   for (let i = 0; i < lives; i++)
     drawLifeIcon(W - 16 - i * 22, 18);
@@ -514,7 +529,12 @@ function drawHUD() {
   }
   if (ship.shield > 0) {
     ctx.fillStyle = '#4f4';
-    ctx.fillText(`ESCUDO  ${Math.ceil(ship.shield)}s`, 14, hudY);
+    ctx.fillText(`SHIELD  ${Math.ceil(ship.shield)}s`, 14, hudY);
+    hudY += 20;
+  }
+  if (ship.slow > 0) {
+    ctx.fillStyle = '#f8f';
+    ctx.fillText(`SLOW  ${Math.ceil(ship.slow)}s`, 14, hudY);
   }
 
 }
